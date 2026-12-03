@@ -12,7 +12,7 @@ const useSocket = () => {
   useEffect(() => {
     if (!user) return undefined;
 
-    socket = io(import.meta.env.VITE_SOCKET_URL || "http://localhost:5000", {
+    socket = io(import.meta.env.VITE_SOCKET_URL || (import.meta.env.PROD ? window.location.origin : "http://localhost:5000"), {
       transports: ["websocket"],
     });
 
