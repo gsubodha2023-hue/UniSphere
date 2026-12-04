@@ -11,8 +11,12 @@ COPY . .
 
 RUN npm run build
 
-# Stage 2: Nginx
+
+# Stage 2: Nginx production runtime
 FROM nginx:alpine
+
+# Apply available OS security updates
+RUN apk upgrade --no-cache
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
