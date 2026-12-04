@@ -3,3 +3,7 @@ UniSphere is a MERN-based platform for managing university students’ academic 
 ## CI/CD Pipeline
 
 Automated CI/CD using Jenkins, Docker Hub and Microsoft Azure.
+### Automated CI Monitoring
+
+Frontend and backend branches are independently monitored
+for source changes using the Jenkins SCM Monitor pipeline.
