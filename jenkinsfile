@@ -203,6 +203,38 @@ pipeline {
             }
         }
 
+        stage('Backend Automated Security Tests') {
+            steps {
+                timeout(time: 10, unit: 'MINUTES') {
+                    dir('backend-source/backend') {
+                        sh '''
+                            set -eu
+
+                            echo "Running backend automated security tests..."
+
+                            test -f package.json
+                            test -f package-lock.json
+                            test -f tests/socketAuth.test.js
+                            test -f tests/socketIntegration.test.js
+
+                            docker run --rm --init \\
+                                --mount "type=bind,source=$(pwd),target=/source,readonly" \\
+                                --workdir /app \\
+                                node:22-alpine \\
+                                sh -ec '
+                                    cp -R /source/. /app/
+                                    rm -rf node_modules
+                                    npm ci --include=dev --no-audit --no-fund
+                                    npm run test:ci
+                                '
+
+                            echo "Backend automated security tests PASSED!"
+                        '''
+                    }
+                }
+            }
+        }
+
         stage('Build Frontend') {
             steps {
                 dir('frontend') {
