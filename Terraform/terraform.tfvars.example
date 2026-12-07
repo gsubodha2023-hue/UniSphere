@@ -1,0 +1,5 @@
+
+subscription_id     = 48ffac44-d2e5-42fe-8544-eb4ba3f8b72d
+resource_group_name = "rg-unisphere-devops"
+vm_name             = "vm-unisphere-devops"
+admin_username      = "azureuser"
