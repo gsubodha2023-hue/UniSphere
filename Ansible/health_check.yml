@@ -1,0 +1,45 @@
+---
+- name: Check frontend availability
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ frontend_port }}/"
+    method: GET
+    status_code: 200
+  register: frontend_health
+  until: frontend_health.status | default(0) == 200
+  retries: 15
+  delay: 5
+
+- name: Check backend API through frontend proxy
+  ansible.builtin.uri:
+    url: "{{ health_check_url }}"
+    method: GET
+    return_content: true
+    status_code: 200
+  register: api_health
+  until: >
+    (api_health.json | default({})).get('status', '') == 'ok'
+  retries: 15
+  delay: 5
+
+- name: Verify MongoDB health
+  become: true
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - "{{ '{{.State.Health.Status}}' }}"
+      - unisphere-mongodb
+  register: mongodb_health
+  changed_when: false
+  until: mongodb_health.stdout | trim == 'healthy'
+  retries: 15
+  delay: 5
+
+- name: Display successful health checks
+  ansible.builtin.debug:
+    msg:
+      - "Frontend: Running"
+      - "Backend API: Healthy"
+      - "MongoDB: Healthy"
+      - "UniSphere health checks passed."
