@@ -1,0 +1,124 @@
+---
+- name: Validate deployment image tag
+  ansible.builtin.assert:
+    that:
+      - image_tag is defined
+      - (image_tag | default('')) is match('^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$')
+    fail_msg: "A valid image_tag is required."
+
+- name: Check deployment directory
+  ansible.builtin.stat:
+    path: "{{ deploy_path }}"
+  register: deployment_directory
+
+- name: Check Docker Compose configuration
+  ansible.builtin.stat:
+    path: "{{ deploy_path }}/docker-compose.yml"
+  register: compose_file
+
+- name: Check deployment script
+  ansible.builtin.stat:
+    path: "{{ deploy_path }}/deploy.sh"
+  register: deploy_script
+
+- name: Check environment configuration
+  ansible.builtin.stat:
+    path: "{{ deploy_path }}/.env"
+  register: environment_file
+
+- name: Verify deployment requirements
+  ansible.builtin.assert:
+    that:
+      - deployment_directory.stat.exists
+      - compose_file.stat.exists
+      - deploy_script.stat.exists
+      - environment_file.stat.exists
+    fail_msg: "Required deployment files are missing."
+
+- name: Read current deployed version
+  ansible.builtin.command:
+    cmd: cat .deployed-version
+    chdir: "{{ deploy_path }}"
+  register: current_version
+  changed_when: false
+  failed_when: false
+
+- name: Inspect current application containers
+  become: true
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - "{{ '{{.Config.Image}} {{.State.Running}}' }}"
+      - unisphere-frontend
+      - unisphere-backend
+  register: current_runtime
+  changed_when: false
+  failed_when: false
+
+- name: Deploy requested application version
+  ansible.builtin.command:
+    argv:
+      - /bin/bash
+      - "{{ deploy_path }}/deploy.sh"
+      - "{{ image_tag }}"
+    chdir: "{{ deploy_path }}"
+  when: >
+    current_version.rc != 0 or
+    current_version.stdout | trim != image_tag or
+    current_runtime.rc != 0 or
+    (frontend_image ~ ':' ~ image_tag ~ ' true')
+      not in current_runtime.stdout_lines or
+    (backend_image ~ ':' ~ image_tag ~ ' true')
+      not in current_runtime.stdout_lines
+
+- name: Verify deployed version
+  ansible.builtin.command:
+    cmd: cat .deployed-version
+    chdir: "{{ deploy_path }}"
+  register: deployed_version
+  changed_when: false
+
+- name: Confirm requested version
+  ansible.builtin.assert:
+    that:
+      - deployed_version.stdout | trim == image_tag
+    fail_msg: "Deployment version mismatch."
+
+- name: Verify actual deployed container images
+  become: true
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - "{{ '{{.Config.Image}} {{.State.Running}}' }}"
+      - unisphere-frontend
+      - unisphere-backend
+  register: deployed_runtime
+  changed_when: false
+
+- name: Confirm running application images
+  ansible.builtin.assert:
+    that:
+      - >
+        (frontend_image ~ ':' ~ image_tag ~ ' true')
+        in deployed_runtime.stdout_lines
+      - >
+        (backend_image ~ ':' ~ image_tag ~ ' true')
+        in deployed_runtime.stdout_lines
+    fail_msg: "Running container image or status mismatch."
+    success_msg: "Both application containers match the requested version."
+
+- name: Display Docker container status
+  become: true
+  ansible.builtin.command:
+    cmd: docker compose ps
+    chdir: "{{ deploy_path }}"
+  register: container_status
+  changed_when: false
+
+- name: Show deployment status
+  ansible.builtin.debug:
+    var: container_status.stdout_lines

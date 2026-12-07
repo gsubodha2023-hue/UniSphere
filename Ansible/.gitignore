@@ -1,0 +1,28 @@
+# SSH credentials
+*.pem
+*.key
+*.ppk
+id_rsa
+id_ed25519
+.ssh/
+
+# Environment variables and secrets
+.env
+.env.*
+secrets.yml
+secrets.yaml
+vault-password*
+.vault_pass*
+
+# Ansible generated files
+*.retry
+*.log
+*.bak
+*.tmp
+__pycache__/
+.cache/
+.ansible/
+
+# Local configuration
+inventory.local.ini
+group_vars/local.yml
