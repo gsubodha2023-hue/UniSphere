@@ -7,3 +7,7 @@ Automated CI/CD using Jenkins, Docker Hub and Microsoft Azure.
 
 Frontend and backend branches are independently monitored
 for source changes using the Jenkins SCM Monitor pipeline.
+### Reliable SCM Monitoring
+
+SCM Monitor V2 maintains a persistent successful revision
+baseline and supports bounded retries for failed CI builds.
