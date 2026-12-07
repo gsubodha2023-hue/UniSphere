@@ -1,0 +1,24 @@
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Deployment runtime state
+.deployed-version
+.deployed-version.*
+.deploy.lock
+
+# Credentials
+*.pem
+*.key
+*.ppk
+*.pfx
+id_rsa
+id_ed25519
+
+# Temporary and backup files
+*.tmp
+*.bak
+*.backup
+*.backup.*
+*.log
