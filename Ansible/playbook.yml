@@ -23,6 +23,11 @@
       tags:
         - docker
 
+    - name: Synchronize deployment configuration
+      ansible.builtin.import_tasks: tasks/sync.yml
+      tags:
+        - sync
+
     - name: Deploy UniSphere application
       ansible.builtin.import_tasks: tasks/deploy.yml
       tags:

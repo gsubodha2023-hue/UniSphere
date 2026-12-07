@@ -207,3 +207,74 @@ Jenkins CD -> Ansible -> Azure VM
 
 Jenkins will provide the approved Docker image tag
 to Ansible for automated deployment and verification.
+
+## Automated Deployment Configuration Synchronization
+
+The Ansible playbook synchronizes version-controlled
+deployment configuration files from the sibling
+Deployment directory to /opt/unisphere on Azure.
+
+### Synchronization Features
+
+- Local source file validation.
+- Private remote staging directory.
+- Shared deployment lock using flock.
+- Docker Compose configuration validation.
+- Automatic configuration backups.
+- Configuration restoration on installation failure.
+- File content and permission verification.
+- Preservation of environment and deployment state.
+- Idempotent configuration synchronization.
+
+### Synchronize Configuration Only
+
+Run from the Ansible directory:
+
+    ansible-playbook playbook.yml --tags sync \
+      --private-key "$SSH_KEY"
+
+The repository must contain both Ansible and Deployment
+directories.
+
+### Synchronization and Application Deployment
+
+    ansible-playbook playbook.yml \
+      --tags sync,deploy,health \
+      -e "image_tag=build-50" \
+      --private-key "$SSH_KEY"
+
+Replace build-50 with the intended release tag.
+
+### Verified Azure Integration Results
+
+- First synchronization: ok=10, changed=1, failed=0.
+- Second synchronization: ok=10, changed=0, failed=0.
+- Application health: ok=5, changed=0, failed=0.
+- Local and remote configuration SHA256 checksums matched.
+- All three existing container IDs remained unchanged.
+- Environment and deployment state checksums remained unchanged.
+- Existing application version build-50 was preserved.
+
+### Configuration File Permissions
+
+- deploy.sh: 750
+- docker-compose.yml: 640
+- .env: 600
+- .deployed-version: 600
+
+### Limitations
+
+Configuration restoration was verified using isolated
+mock commands. Actual application rollback remains
+untested.
+
+Configuration files are not replaced as one atomic
+transaction. Unexpected interruption may require manual
+recovery using the configuration backup.
+
+This synchronization workflow requires an existing
+deployment directory, environment file and deployment
+state. Fresh deployment bootstrap is a separate operation.
+
+Local synchronization tests were executed manually and
+are not yet packaged as a reproducible automated suite.

@@ -1,0 +1,81 @@
+---
+- name: Validate local deployment source files
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../Deployment/{{ item }}"
+  loop:
+    - deploy.sh
+    - docker-compose.yml
+  delegate_to: localhost
+  become: false
+  register: local_deployment_files
+
+- name: Confirm deployment source files exist
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg | default(false)
+      - item.stat.size | default(0) > 0
+    fail_msg: "Required local deployment source is missing."
+  loop: "{{ local_deployment_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Validate local deployment script syntax
+  ansible.builtin.command:
+    argv:
+      - /bin/bash
+      - -n
+      - "{{ playbook_dir }}/../Deployment/deploy.sh"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+- name: Synchronize deployment configuration
+  block:
+    - name: Create private remote staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: unisphere-sync-
+      register: sync_staging
+      changed_when: false
+
+    - name: Stage deployment configuration files
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../Deployment/{{ item }}"
+        dest: "{{ sync_staging.path }}/{{ item }}"
+        mode: '0600'
+      loop:
+        - deploy.sh
+        - docker-compose.yml
+      changed_when: false
+
+    - name: Stage synchronization helper
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/sync-deployment.sh"
+        dest: "{{ sync_staging.path }}/sync-deployment.sh"
+        mode: '0700'
+      changed_when: false
+
+    - name: Apply deployment configuration safely
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - "{{ sync_staging.path }}/sync-deployment.sh"
+          - "{{ deploy_path }}"
+          - "{{ sync_staging.path }}"
+      register: sync_result
+      changed_when: "'SYNC_CHANGED' in sync_result.stdout_lines"
+
+    - name: Display synchronization result
+      ansible.builtin.debug:
+        var: sync_result.stdout_lines
+
+  always:
+    - name: Remove temporary staging directory
+      ansible.builtin.file:
+        path: "{{ sync_staging.path }}"
+        state: absent
+      when:
+        - sync_staging is defined
+        - sync_staging.path is defined
+      changed_when: false
