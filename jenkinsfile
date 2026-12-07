@@ -1,0 +1,932 @@
+pipeline {
+    agent {
+        label 'rootless-docker'
+    }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout(true)
+    }
+
+    environment {
+        REPO_URL = 'https://github.com/gsubodha2023-hue/UniSphere.git'
+
+        TEST_NETWORK = "unisphere-ci-${BUILD_NUMBER}"
+        TEST_MONGO = "unisphere-ci-mongo-${BUILD_NUMBER}"
+        TEST_BACKEND = "unisphere-ci-backend-${BUILD_NUMBER}"
+        TEST_FRONTEND = "unisphere-ci-frontend-${BUILD_NUMBER}"
+
+        FRONTEND_IMAGE = "unisphere-frontend:github-ci-${BUILD_NUMBER}"
+        BACKEND_IMAGE = "unisphere-backend:github-ci-${BUILD_NUMBER}"
+    }
+
+    stages {
+
+        stage('Verify Rootless Docker') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "Checking Linux user..."
+                    whoami
+
+                    echo "Checking Rootless Docker..."
+                    test "$(docker context show)" = "rootless"
+                    docker info | grep -i rootless
+
+                    echo "Checking Git..."
+                    git --version
+
+                    echo "Rootless Docker verification PASSED!"
+                '''
+            }
+        }
+
+        // ============================================
+        // UPDATED FRONTEND SCM CONFIGURATION
+        // ============================================
+
+        stage('Checkout Frontend') {
+            steps {
+                dir('frontend') {
+                    checkout(
+                        changelog: true,
+                        poll: true,
+                        scm: [
+                            $class: 'GitSCM',
+
+                            branches: [
+                                [name: '*/main']
+                            ],
+
+                            userRemoteConfigs: [
+                                [
+                                    url: env.REPO_URL,
+                                    name: 'origin',
+                                    refspec: '+refs/heads/main:refs/remotes/origin/main'
+                                ]
+                            ],
+
+                            extensions: [
+                                [
+                                    $class: 'ScmName',
+                                    name: 'UniSphere-Frontend'
+                                ],
+                                [
+                                    $class: 'CloneOption',
+                                    honorRefspec: true,
+                                    noTags: true,
+                                    shallow: false,
+                                    timeout: 10
+                                ]
+                            ]
+                        ]
+                    )
+
+                    sh '''
+                        set -eu
+
+                        echo "Frontend commit:"
+                        git rev-parse HEAD
+
+                        test "$(git rev-parse HEAD)" = \
+                             "$(git rev-parse refs/remotes/origin/main)"
+
+                        echo "Frontend revision verification PASSED!"
+                    '''
+                }
+
+                echo 'Frontend GitHub checkout PASSED!'
+            }
+        }
+
+        // ============================================
+        // UPDATED BACKEND SCM CONFIGURATION
+        // ============================================
+
+        stage('Checkout Backend') {
+            steps {
+                dir('backend-source') {
+                    checkout(
+                        changelog: true,
+                        poll: true,
+                        scm: [
+                            $class: 'GitSCM',
+
+                            branches: [
+                                [name: '*/backend']
+                            ],
+
+                            userRemoteConfigs: [
+                                [
+                                    url: env.REPO_URL,
+                                    name: 'origin',
+                                    refspec: '+refs/heads/backend:refs/remotes/origin/backend'
+                                ]
+                            ],
+
+                            extensions: [
+                                [
+                                    $class: 'ScmName',
+                                    name: 'UniSphere-Backend'
+                                ],
+                                [
+                                    $class: 'CloneOption',
+                                    honorRefspec: true,
+                                    noTags: true,
+                                    shallow: false,
+                                    timeout: 10
+                                ]
+                            ]
+                        ]
+                    )
+
+                    sh '''
+                        set -eu
+
+                        echo "Backend commit:"
+                        git rev-parse HEAD
+
+                        test "$(git rev-parse HEAD)" = \
+                             "$(git rev-parse refs/remotes/origin/backend)"
+
+                        echo "Backend revision verification PASSED!"
+                    '''
+                }
+
+                echo 'Backend GitHub checkout PASSED!'
+            }
+        }
+
+        stage('Verify Source Files') {
+            steps {
+                sh '''
+                    set -eu
+
+                    test -f frontend/Dockerfile
+                    test -f frontend/package.json
+                    test -f frontend/nginx.conf
+
+                    test -f backend-source/backend/Dockerfile
+                    test -f backend-source/backend/package.json
+                    test -f backend-source/backend/server.js
+
+                    echo "All source files verified!"
+                '''
+            }
+        }
+
+        stage('Build Frontend') {
+            steps {
+                dir('frontend') {
+                    sh '''
+                        set -eu
+
+                        echo "Building Frontend Docker image..."
+
+                        docker build \
+                            -t "$FRONTEND_IMAGE" \
+                            .
+
+                        echo "Frontend Docker build PASSED!"
+                    '''
+                }
+            }
+        }
+
+        stage('Build Backend') {
+            steps {
+                dir('backend-source/backend') {
+                    sh '''
+                        set -eu
+
+                        echo "Building Backend Docker image..."
+
+                        docker build \
+                            -t "$BACKEND_IMAGE" \
+                            .
+
+                        echo "Backend Docker build PASSED!"
+                    '''
+                }
+            }
+        }
+
+        stage('Verify Docker Images') {
+            steps {
+                sh '''
+                    set -eu
+
+                    docker image inspect \
+                        "$FRONTEND_IMAGE" > /dev/null
+
+                    docker image inspect \
+                        "$BACKEND_IMAGE" > /dev/null
+
+                    echo "Both Docker images verified!"
+                '''
+            }
+        }
+
+        stage('Create Test Environment') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "Creating isolated CI Docker network..."
+
+                    docker network create "$TEST_NETWORK"
+
+                    echo "Starting MongoDB test container..."
+
+                    docker run -d \
+                        --name "$TEST_MONGO" \
+                        --network "$TEST_NETWORK" \
+                        --network-alias mongodb \
+                        mongo:7
+
+                    echo "MongoDB test container started!"
+                '''
+            }
+        }
+
+        stage('Wait for MongoDB') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "Waiting for MongoDB readiness..."
+
+                    mongo_ready=0
+
+                    for i in $(seq 1 30)
+                    do
+                        if docker exec "$TEST_MONGO" \
+                            mongosh --quiet \
+                            --eval 'db.adminCommand({ ping: 1 }).ok' \
+                            2>/dev/null | grep -qx 1
+                        then
+                            mongo_ready=1
+                            echo "MongoDB is ready!"
+                            break
+                        fi
+
+                        echo "MongoDB not ready: attempt $i/30"
+                        sleep 2
+                    done
+
+                    if [ "$mongo_ready" -ne 1 ]; then
+                        echo "ERROR: MongoDB readiness failed!"
+                        docker logs --tail 50 "$TEST_MONGO"
+                        exit 1
+                    fi
+
+                    echo "MongoDB readiness PASSED!"
+                '''
+            }
+        }
+
+        stage('Start Backend Test') {
+            steps {
+                withCredentials([
+                    string(
+                        credentialsId: 'unisphere-jwt-secret',
+                        variable: 'JWT_SECRET'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
+                        set +x
+
+                        echo "Starting Backend test container..."
+
+                        docker run -d \
+                            --name "$TEST_BACKEND" \
+                            --network "$TEST_NETWORK" \
+                            --network-alias backend \
+                            -e PORT=5000 \
+                            -e NODE_ENV=test \
+                            -e MONGO_URI=mongodb://mongodb:27017/unisphere_ci_test \
+                            -e JWT_SECRET \
+                            "$BACKEND_IMAGE"
+
+                        echo "Backend container started!"
+                    '''
+                }
+            }
+        }
+
+        stage('Start Frontend Test') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "Starting Frontend test container..."
+
+                    docker run -d \
+                        --name "$TEST_FRONTEND" \
+                        --network "$TEST_NETWORK" \
+                        "$FRONTEND_IMAGE"
+
+                    echo "Frontend container started!"
+                '''
+            }
+        }
+
+        stage('Backend Health Check') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "Waiting for Backend health check..."
+
+                    backend_ready=0
+
+                    for i in $(seq 1 30)
+                    do
+                        if docker exec "$TEST_FRONTEND" \
+                            wget -q -O /dev/null \
+                            http://backend:5000/api/health
+                        then
+                            backend_ready=1
+                            echo "Backend is ready!"
+                            break
+                        fi
+
+                        echo "Backend not ready: attempt $i/30"
+
+                        if [ "$(docker inspect \
+                            --format '{{.State.Running}}' \
+                            "$TEST_BACKEND")" != "true" ]; then
+
+                            echo "Backend container stopped!"
+                            break
+                        fi
+
+                        sleep 2
+                    done
+
+                    if [ "$backend_ready" -ne 1 ]; then
+                        echo "ERROR: Backend health check failed!"
+
+                        docker logs --tail 80 "$TEST_BACKEND"
+
+                        exit 1
+                    fi
+
+                    echo "Backend HTTP health check PASSED!"
+                '''
+            }
+        }
+
+        stage('Frontend Health Check') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "Waiting for Frontend health check..."
+
+                    frontend_ready=0
+
+                    for i in $(seq 1 30)
+                    do
+                        if docker exec "$TEST_FRONTEND" \
+                            wget -q -O /dev/null \
+                            http://127.0.0.1:3000/
+                        then
+                            frontend_ready=1
+                            echo "Frontend is ready!"
+                            break
+                        fi
+
+                        echo "Frontend not ready: attempt $i/30"
+
+                        if [ "$(docker inspect \
+                            --format '{{.State.Running}}' \
+                            "$TEST_FRONTEND")" != "true" ]; then
+
+                            echo "Frontend container stopped!"
+                            break
+                        fi
+
+                        sleep 2
+                    done
+
+                    if [ "$frontend_ready" -ne 1 ]; then
+                        echo "ERROR: Frontend health check failed!"
+
+                        echo "Nginx active configuration:"
+
+                        docker exec "$TEST_FRONTEND" \
+                            nginx -T || true
+
+                        echo "Frontend container logs:"
+
+                        docker logs --tail 80 "$TEST_FRONTEND"
+
+                        exit 1
+                    fi
+
+                    echo "Frontend HTTP health check PASSED!"
+                '''
+            }
+        }
+
+        stage('API Proxy Health Check') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "Testing Nginx API reverse proxy..."
+
+                    docker exec "$TEST_FRONTEND" \
+                        wget -q -O - \
+                        http://127.0.0.1:3000/api/health \
+                        | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'
+
+                    echo "Nginx API proxy test PASSED!"
+                '''
+            }
+        }
+
+        stage('Final Validation') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "================================="
+                    echo "UniSphere Final CI Validation"
+                    echo "================================="
+
+                    echo "Checking MongoDB container..."
+
+                    test "$(docker inspect \
+                        --format '{{.State.Running}}' \
+                        "$TEST_MONGO")" = "true"
+
+                    echo "Checking Backend container..."
+
+                    test "$(docker inspect \
+                        --format '{{.State.Running}}' \
+                        "$TEST_BACKEND")" = "true"
+
+                    echo "Checking Frontend container..."
+
+                    test "$(docker inspect \
+                        --format '{{.State.Running}}' \
+                        "$TEST_FRONTEND")" = "true"
+
+                    echo "All containers are running!"
+
+                    echo "Testing Backend HTTP endpoint..."
+
+                    docker exec "$TEST_FRONTEND" \
+                        wget -q -O /dev/null \
+                        http://backend:5000/api/health
+
+                    echo "Backend HTTP Test PASSED!"
+
+                    echo "Testing Frontend HTTP endpoint..."
+
+                    docker exec "$TEST_FRONTEND" \
+                        wget -q -O /dev/null \
+                        http://127.0.0.1:3000/
+
+                    echo "Frontend HTTP Test PASSED!"
+
+                    echo "Testing Frontend to Backend proxy..."
+
+                    docker exec "$TEST_FRONTEND" \
+                        wget -q -O - \
+                        http://127.0.0.1:3000/api/health \
+                        | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'
+
+                    echo "API Proxy Test PASSED!"
+
+                    echo "================================="
+                    echo "All UniSphere CI Tests PASSED!"
+                    echo "================================="
+                '''
+            }
+        }
+
+        // ============================================
+        // AUTOMATED TRIVY SECURITY SCANNING
+        // ============================================
+
+        stage('Trivy Vulnerability Scanning') {
+            steps {
+                timeout(time: 20, unit: 'MINUTES') {
+                    sh '''
+                        set -eu
+                        umask 077
+
+                        command -v python3 >/dev/null
+
+                        REPORT_DIR="$WORKSPACE/security-reports-$BUILD_NUMBER"
+
+                        mkdir -p "$REPORT_DIR"
+
+                        SCAN_DIR=$(mktemp -d)
+
+                        trap 'rm -rf "$SCAN_DIR"' EXIT
+
+                        TRIVY_IMAGE=aquasec/trivy:0.77.0
+
+                        docker image inspect "$TRIVY_IMAGE" \
+                            >/dev/null 2>&1 || docker pull "$TRIVY_IMAGE"
+
+                        docker run --rm "$TRIVY_IMAGE" --version
+
+                        docker volume create \
+                            unisphere-trivy-cache >/dev/null
+
+                        echo "Updating Trivy vulnerability database..."
+
+                        docker run --rm \
+                            -v unisphere-trivy-cache:/root/.cache/trivy \
+                            "$TRIVY_IMAGE" \
+                            image --download-db-only
+
+                        for component in frontend backend; do
+
+                            case "$component" in
+                                frontend)
+                                    image="$FRONTEND_IMAGE"
+                                    ;;
+                                backend)
+                                    image="$BACKEND_IMAGE"
+                                    ;;
+                            esac
+
+                            echo "================================="
+                            echo "Scanning $image"
+                            echo "================================="
+
+                            docker save \
+                                -o "$SCAN_DIR/$component.tar" \
+                                "$image"
+
+                            docker run --rm \
+                                -v unisphere-trivy-cache:/root/.cache/trivy \
+                                -v "$SCAN_DIR:/scan:ro" \
+                                "$TRIVY_IMAGE" image \
+                                --input "/scan/$component.tar" \
+                                --skip-db-update \
+                                --scanners vuln \
+                                --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+                                --exit-code 0 \
+                                --format json \
+                                > "$REPORT_DIR/$component.json"
+
+                            echo "Generating TXT security report..."
+
+                            docker run --rm \
+                                -v "$REPORT_DIR:/reports:ro" \
+                                "$TRIVY_IMAGE" convert \
+                                --scanners vuln \
+                                --format table \
+                                --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+                                "/reports/$component.json" \
+                                > "$REPORT_DIR/$component.txt"
+
+                            test -s "$REPORT_DIR/$component.txt"
+
+                            echo "Security report generated: $component"
+
+                            rm -f "$SCAN_DIR/$component.tar"
+
+                        done
+
+                        echo "Generated security reports:"
+
+                        ls -lh "$REPORT_DIR"
+
+                        echo "Both vulnerability scans completed."
+                        echo "Gate evaluation pending."
+                    '''
+                }
+            }
+
+            post {
+                unsuccessful {
+                    archiveArtifacts(
+                        artifacts: "security-reports-${env.BUILD_NUMBER}/*",
+                        allowEmptyArchive: true
+                    )
+                }
+            }
+        }
+
+        stage('Archive Security Reports') {
+            steps {
+                archiveArtifacts(
+                    artifacts: "security-reports-${env.BUILD_NUMBER}/*.json,security-reports-${env.BUILD_NUMBER}/*.txt",
+                    fingerprint: true,
+                    allowEmptyArchive: false
+                )
+
+                echo 'Security reports archived successfully!'
+            }
+        }
+
+        // ============================================
+        // SECURITY QUALITY GATE V2
+        // ============================================
+
+        stage('Security Quality Gate') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "========================================"
+                    echo "Executing Security Quality Gate V2..."
+                    echo "========================================"
+
+                    python3 - "$WORKSPACE/security-reports-$BUILD_NUMBER" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+report_dir = Path(sys.argv[1])
+blocked = 0
+
+SEVERITIES = (
+    "UNKNOWN",
+    "LOW",
+    "MEDIUM",
+    "HIGH",
+    "CRITICAL"
+)
+
+def fail(message):
+    raise SystemExit("SECURITY GATE ERROR: " + message)
+
+for component in ("frontend", "backend"):
+
+    report_path = report_dir / (component + ".json")
+
+    if not report_path.is_file():
+        fail("Missing report for " + component)
+
+    try:
+        report = json.loads(report_path.read_text())
+    except (OSError, ValueError) as error:
+        fail("Invalid or unreadable report for " + component
+             + ": " + str(error))
+
+    if not isinstance(report, dict):
+        fail("Invalid report structure for " + component)
+
+    if report.get("SchemaVersion") != 2:
+        fail("Invalid schema version for " + component)
+
+    if report.get("ArtifactType") != "container_image":
+        fail("Invalid artifact type for " + component)
+
+    results = report.get("Results")
+
+    if not isinstance(results, list) or not results:
+        fail("Missing scan results for " + component)
+
+    if not all(isinstance(r, dict) for r in results):
+        fail("Invalid scan result structure for " + component)
+
+    if not any(
+        r.get("Class") == "os-pkgs"
+        and r.get("Type") == "alpine"
+        for r in results
+    ):
+        fail("Missing Alpine OS scan results for " + component)
+
+    if component == "backend":
+
+        if not any(
+            r.get("Class") == "lang-pkgs"
+            and r.get("Type") == "node-pkg"
+            for r in results
+        ):
+            fail("Missing Node.js scan results for backend")
+
+    counts = dict.fromkeys(SEVERITIES, 0)
+
+    for result in results:
+
+        vulnerabilities = result.get("Vulnerabilities")
+
+        if vulnerabilities is None:
+            vulnerabilities = []
+
+        if not isinstance(vulnerabilities, list):
+            fail("Invalid vulnerability list for " + component)
+
+        for vuln in vulnerabilities:
+
+            if not isinstance(vuln, dict):
+                fail("Invalid vulnerability entry for " + component)
+
+            severity = vuln.get("Severity")
+
+            if not isinstance(severity, str):
+                fail("Missing vulnerability severity for " + component)
+
+            severity = severity.upper()
+
+            if severity not in SEVERITIES:
+                fail("Invalid vulnerability severity for " + component)
+
+            counts[severity] += 1
+
+    print(component.upper() + " REPORT VALIDATION: PASSED")
+
+    print(
+        component.upper() + ": " +
+        ", ".join(f"{k}={v}" for k, v in counts.items())
+    )
+
+    blocked += counts["HIGH"] + counts["CRITICAL"]
+
+if blocked:
+    raise SystemExit(
+        f"SECURITY GATE FAILED: {blocked} HIGH/CRITICAL findings"
+    )
+
+print("SECURITY GATE PASSED: No HIGH/CRITICAL findings")
+PYTHON
+                '''
+            }
+        }
+
+        // ============================================
+        // DOCKER HUB PUSH
+        // TEMPORARILY DISABLED
+        // ============================================
+
+        stage('Push Docker Hub Images') {
+
+            when {
+                expression { true }
+            }
+
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKERHUB_USER',
+                        passwordVariable: 'DOCKERHUB_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set +x
+                        set -eu
+                        umask 077
+
+                        echo "[1/6] Validating Docker Hub credentials..."
+
+                        if [ "$DOCKERHUB_USER" != "subodhatharuka" ]; then
+                            echo "ERROR: Docker Hub username mismatch!"
+                            exit 1
+                        fi
+
+                        if [ -z "$DOCKERHUB_TOKEN" ]; then
+                            echo "ERROR: Docker Hub token is empty!"
+                            exit 1
+                        fi
+
+                        echo "Credential validation PASSED!"
+
+                        echo "[2/6] Configuring Rootless Docker..."
+
+                        DOCKER_HOST=$(docker context inspect rootless \
+                            --format '{{.Endpoints.docker.Host}}')
+
+                        export DOCKER_HOST
+                        unset DOCKER_CONTEXT
+
+                        DOCKER_CONFIG=$(mktemp -d)
+
+                        export DOCKER_CONFIG
+
+                        trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+                        docker info >/dev/null
+
+                        echo "Rootless Docker connection PASSED!"
+
+                        echo "[3/6] Logging into Docker Hub..."
+
+                        printf '%s\\n' "$DOCKERHUB_TOKEN" | \
+                            docker login \
+                            --username "$DOCKERHUB_USER" \
+                            --password-stdin
+
+                        echo "[4/6] Tagging Docker images..."
+
+                        TAG="build-$BUILD_NUMBER"
+
+                        FRONTEND_REMOTE="subodhatharuka/unisphere-frontend:$TAG"
+
+                        BACKEND_REMOTE="subodhatharuka/unisphere-backend:$TAG"
+
+                        docker tag "$FRONTEND_IMAGE" "$FRONTEND_REMOTE"
+
+                        docker tag "$BACKEND_IMAGE" "$BACKEND_REMOTE"
+
+                        echo "[5/6] Pushing Frontend image..."
+
+                        docker push "$FRONTEND_REMOTE"
+
+                        echo "[6/6] Pushing Backend image..."
+
+                        docker push "$BACKEND_REMOTE"
+
+                        echo "========================================"
+                        echo "Docker Hub Push SUCCESS!"
+                        echo "Image version: $TAG"
+                        echo "========================================"
+                    '''
+                }
+            }
+        }
+
+        // ============================================
+        // CD PIPELINE TRIGGER
+        // TEMPORARILY DISABLED
+        // ============================================
+
+        stage('Trigger CD Pipeline') {
+
+            when {
+                expression { false }
+            }
+
+            steps {
+                build job: 'UniSphere-CD',
+                    parameters: [
+                        string(
+                            name: 'IMAGE_TAG',
+                            value: "build-${env.BUILD_NUMBER}"
+                        )
+                    ],
+                    wait: false
+
+                echo "CD requested for build-${env.BUILD_NUMBER}"
+            }
+        }
+    }
+
+    // ============================================
+    // POST BUILD ACTIONS
+    // ============================================
+
+    post {
+
+        always {
+            sh '''
+                echo "Cleaning up temporary CI containers..."
+
+                docker rm -f -v \
+                    "$TEST_FRONTEND" \
+                    "$TEST_BACKEND" \
+                    "$TEST_MONGO" 2>/dev/null || true
+
+                echo "Removing temporary CI network..."
+
+                docker network rm \
+                    "$TEST_NETWORK" 2>/dev/null || true
+
+                echo "CI cleanup completed!"
+            '''
+        }
+
+        success {
+            echo '========================================'
+            echo 'UniSphere CI Pipeline SUCCESS!'
+            echo 'Frontend SCM Checkout: PASSED'
+            echo 'Backend SCM Checkout: PASSED'
+            echo 'Frontend Revision Verification: PASSED'
+            echo 'Backend Revision Verification: PASSED'
+            echo 'Frontend Build: PASSED'
+            echo 'Backend Build: PASSED'
+            echo 'MongoDB Readiness: PASSED'
+            echo 'Backend Health Check: PASSED'
+            echo 'Frontend Health Check: PASSED'
+            echo 'API Proxy Health Check: PASSED'
+            echo 'Trivy Vulnerability Scanning: PASSED'
+            echo 'Security Report Generation: PASSED'
+            echo 'Security Report Archiving: PASSED'
+            echo 'Security Quality Gate V2: PASSED'
+            echo 'Docker Hub Push: SKIPPED (controlled test)'
+            echo 'CD Trigger: SKIPPED (controlled test)'
+            echo '========================================'
+        }
+
+        failure {
+            echo '========================================'
+            echo 'UniSphere CI Pipeline FAILED!'
+            echo 'Check Console Output for the error.'
+            echo '========================================'
+        }
+    }
+}
