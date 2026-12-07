@@ -146,8 +146,13 @@ with application version build-50.
 - Deployments may cause temporary downtime.
 - Fresh server provisioning requires further testing.
 - The current configuration uses HTTP.
-- The existing script falls back to v1 when
-  deployment state is unavailable.
+- Deployment requires an existing valid release
+  state. Initial server bootstrap is a separate
+  controlled procedure.
+- Image tags are validated but image digests are
+  not pinned.
+- Environment and deployment state updates are
+  not a single atomic transaction.
 - Automated synchronization of deployment files
   through Ansible remains pending.
 
@@ -157,3 +162,26 @@ The intended release workflow is:
 
 GitHub -> Jenkins CI -> Docker Hub ->
 Jenkins CD -> Ansible -> Azure VM
+
+
+## Deployment Safety Improvements
+
+- Explicit image tags are required.
+- Missing or invalid deployment state is rejected.
+- Required environment variables are enforced.
+- Healthy same-version deployments are skipped.
+- Runtime image mismatches trigger reconciliation.
+- Concurrent deployment attempts are rejected.
+- Jenkins CD has no default release tag.
+
+## Automated Testing
+
+Run the isolated deployment test suite:
+
+    python3 tests/run_tests.py
+
+The tests simulate successful deployments, invalid
+inputs, image pull failures, rollback behavior and
+concurrent deployment attempts.
+
+See tests/README.md for test coverage and limitations.

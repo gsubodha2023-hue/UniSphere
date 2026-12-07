@@ -1,0 +1,3 @@
+jenkinsfile text eol=lf
+jenkinsfile.cd text eol=lf
+jenkinsfile.scm text eol=lf

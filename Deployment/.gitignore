@@ -22,3 +22,8 @@ id_ed25519
 *.backup
 *.backup.*
 *.log
+
+# Python test artifacts
+__pycache__/
+*.pyc
+.pytest_cache/

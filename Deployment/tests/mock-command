@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+
+import os
+import sys
+from pathlib import Path
+
+command = Path(sys.argv[0]).name
+args = sys.argv[1:]
+
+root = Path(os.environ["MOCK_TEST_DIR"])
+scenario = os.environ.get("MOCK_SCENARIO", "success")
+
+runtime = root / "runtime-version"
+log = root / "mock.log"
+
+current = runtime.read_text().strip()
+
+with log.open("a") as f:
+    f.write(command + " " + " ".join(args) + "\n")
+
+if command == "sleep":
+    sys.exit(0)
+
+if command == "curl":
+    if scenario == "health_failure" and current == "build-51":
+        sys.exit(1)
+
+    if args[-1].endswith("/api/health"):
+        print('{"status":"ok"}')
+    else:
+        print("<html>UniSphere</html>")
+
+    sys.exit(0)
+
+if command == "sudo":
+    if args and args[0] == "-n":
+        args.pop(0)
+
+    tag = current
+
+    if args and args[0] == "env":
+        tag = args[1].split("=", 1)[1]
+        args = args[2:]
+
+    if args[:2] == ["docker", "inspect"]:
+        container = args[-1]
+
+        if container == "unisphere-mongodb":
+            print("healthy")
+
+        elif container == "unisphere-frontend":
+            print(
+                f"subodhatharuka/unisphere-frontend:{current} true"
+            )
+
+        elif container == "unisphere-backend":
+            print(
+                f"subodhatharuka/unisphere-backend:{current} true"
+            )
+
+        else:
+            sys.exit(1)
+
+        sys.exit(0)
+
+    if args[:2] == ["docker", "compose"]:
+        action = args[2]
+
+        if action == "config":
+            sys.exit(0)
+
+        if action == "pull":
+            if scenario == "pull_failure":
+                sys.exit(1)
+
+            sys.exit(0)
+
+        if action == "up":
+            if scenario == "rollback_failure":
+                sys.exit(1)
+
+            if scenario == "deploy_failure" and tag == "build-51":
+                sys.exit(1)
+
+            runtime.write_text(tag + "\n")
+            sys.exit(0)
+
+        if action == "ps":
+            print(f"Frontend: {current}")
+            print(f"Backend: {current}")
+            print("MongoDB: healthy")
+            sys.exit(0)
+
+print("ERROR: Unexpected mock command", file=sys.stderr)
+sys.exit(99)
