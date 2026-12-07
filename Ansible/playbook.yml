@@ -3,6 +3,17 @@
   hosts: unisphere
   gather_facts: true
 
+  pre_tasks:
+    - name: Reject unsupported deployment check mode
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+        fail_msg: >-
+          UniSphere deployment does not support Ansible check mode.
+          Use --syntax-check for playbook validation.
+      tags:
+        - always
+
   tasks:
     - name: Verify Azure VM connection
       ansible.builtin.ping:

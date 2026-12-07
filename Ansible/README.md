@@ -278,3 +278,62 @@ state. Fresh deployment bootstrap is a separate operation.
 
 Local synchronization tests were executed manually and
 are not yet packaged as a reproducible automated suite.
+
+## Jenkins Continuous Deployment Integration
+
+The Jenkins CD pipeline is designed to execute the Ansible
+playbook instead of invoking the deployment script directly
+through SSH.
+
+### Release Parameters
+
+- IMAGE_TAG: Docker Hub application image version.
+- SOURCE_REVISION: Exact frontend and deployment Git commit.
+- BACKEND_REVISION: Backend Git commit for release traceability.
+
+### Deployment Workflow
+
+1. Validate release parameters.
+2. Checkout the exact source revision from GitHub.
+3. Verify the Ansible execution environment.
+4. Validate Ansible and Bash configuration syntax.
+5. Prepare SSH authentication using Jenkins credentials.
+6. Verify Azure VM connectivity.
+7. Configure the Docker environment.
+8. Synchronize deployment configuration files.
+9. Deploy or validate the requested application version.
+10. Verify container versions and application health.
+
+### Security Controls
+
+- Jenkins-managed SSH credentials.
+- Temporary SSH agent and private key files.
+- Strict SSH host key verification.
+- SSH connection isolation.
+- Deployment parameter validation.
+- Concurrent CD builds disabled.
+- Temporary authentication file cleanup.
+
+### Verified Local and Azure Tests
+
+- Unsupported Ansible check mode rejected.
+- Existing build-50 deployment validated successfully.
+- Ansible deployment and health test: 20 successful tasks,
+  zero changes, zero failures and zero unreachable hosts.
+- Frontend, backend and MongoDB health checks passed.
+- Before and after deployment snapshots matched.
+- Exact Git revision checkout verified locally.
+
+### Current Limitations
+
+- Jenkins agent Ansible availability must be verified.
+- Jenkins Declarative Pipeline validation is pending.
+- End-to-end Jenkins deployment testing is pending.
+- SSH credential rotation must be completed.
+- Actual new-version deployment and rollback testing
+  remain pending.
+- Docker image tags are not pinned by immutable digests.
+- Backend revision is recorded for traceability only.
+- Ansible check mode is intentionally unsupported.
+- Automatic CD triggering remains disabled until
+  integration testing is completed.

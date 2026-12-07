@@ -4,25 +4,40 @@ pipeline {
     }
 
     options {
-        disableConcurrentBuilds()
-        timeout(time: 15, unit: 'MINUTES')
         timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout(true)
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
     }
 
     parameters {
         string(
             name: 'IMAGE_TAG',
             defaultValue: '',
-            description: 'Docker Hub image version to deploy',
+            description: 'Docker Hub image version',
+            trim: true
+        )
+
+        string(
+            name: 'SOURCE_REVISION',
+            defaultValue: '',
+            description: 'Exact frontend and deployment Git commit',
+            trim: true
+        )
+
+        string(
+            name: 'BACKEND_REVISION',
+            defaultValue: '',
+            description: 'Backend Git commit for traceability',
             trim: true
         )
     }
 
     environment {
-    AZURE_HOST = '172.198.162.113'
-    DEPLOY_PATH = '/opt/unisphere'
-    IMAGE_TAG = "${params.IMAGE_TAG}"
-}
+        REPO_URL = 'https://github.com/gsubodha2023-hue/UniSphere.git'
+        AZURE_HOST = '172.198.162.113'
+    }
 
     stages {
 
@@ -33,126 +48,215 @@ pipeline {
                         error('Invalid Docker image tag!')
                     }
 
-                    echo "Deployment version: ${params.IMAGE_TAG}"
-                    echo "Target: Azure VM"
+                    if (!(params.SOURCE_REVISION ==~ /[0-9a-f]{40}/)) {
+                        error('Invalid source revision!')
+                    }
+
+                    if (!(params.BACKEND_REVISION ==~ /[0-9a-f]{40}/)) {
+                        error('Invalid backend revision!')
+                    }
+
+                    echo "Image version: ${params.IMAGE_TAG}"
+                    echo "Source revision: ${params.SOURCE_REVISION}"
+                    echo "Backend revision: ${params.BACKEND_REVISION}"
                 }
             }
         }
 
-        stage('Deploy to Azure VM') {
+        stage('Checkout Deployment Source') {
+            steps {
+                dir('deployment-source') {
+                    deleteDir()
+
+                    sh '''
+                        set -eu
+
+                        git init
+
+                        git remote add origin "$REPO_URL"
+
+                        git fetch --no-tags origin \
+                            +refs/heads/main:refs/remotes/origin/main
+
+                        git cat-file -e "$SOURCE_REVISION^{commit}"
+
+                        git merge-base --is-ancestor \
+                            "$SOURCE_REVISION" \
+                            refs/remotes/origin/main
+
+                        git checkout --detach "$SOURCE_REVISION"
+
+                        test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+
+                        test -f Ansible/playbook.yml
+                        test -f Ansible/ansible.cfg
+                        test -f Ansible/inventory.ini
+                        test -f Deployment/deploy.sh
+                        test -f Deployment/docker-compose.yml
+
+                        echo "Exact source revision checkout: PASSED"
+                    '''
+                }
+            }
+        }
+
+        stage('Verify Ansible Environment') {
+            steps {
+                sh '''
+                    set -eu
+
+                    command -v python3
+                    command -v ansible
+                    command -v ansible-playbook
+                    command -v ssh
+                    command -v ssh-agent
+                    command -v ssh-add
+
+                    ansible --version
+
+                    echo "Ansible environment: PASSED"
+                '''
+            }
+        }
+
+        stage('Validate Deployment Configuration') {
+            steps {
+                dir('deployment-source/Ansible') {
+                    sh '''
+                        set -eu
+
+                        export ANSIBLE_CONFIG="$PWD/ansible.cfg"
+                        export ANSIBLE_HOST_KEY_CHECKING=True
+
+                        ansible-playbook \
+                            -i inventory.ini \
+                            playbook.yml \
+                            --syntax-check
+
+                        bash -n ../Deployment/deploy.sh
+                        bash -n files/sync-deployment.sh
+
+                        echo "Deployment configuration validation: PASSED"
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy with Ansible') {
             steps {
                 withCredentials([
-                    sshUserPrivateKey(
-                        credentialsId: 'azure-ssh-key',
-                        keyFileVariable: 'SSH_KEY',
-                        usernameVariable: 'SSH_USER',
-                        passphraseVariable: 'SSH_PASSPHRASE'
-                    )
-                ]) {
-                    sh '''
-                        set +x
-                        set -eu
-                        umask 077
+                        sshUserPrivateKey(
+                            credentialsId: 'azure-ssh-key',
+                            keyFileVariable: 'SSH_KEY',
+                            usernameVariable: 'SSH_USER',
+                            passphraseVariable: 'SSH_PASSPHRASE'
+                        )
+                    ]) {
+                    dir('deployment-source/Ansible') {
+                        sh '''
+                            set +x
+                            set -eu
+                            umask 077
 
-                        TEMP_DIR=$(mktemp -d)
-                        FIXED_KEY="$TEMP_DIR/private_key"
-                        ASKPASS="$TEMP_DIR/askpass"
+                            test "$SSH_USER" = "azureuser"
+                            test -s "$SSH_KEY"
 
-                        trap 'rm -rf "$TEMP_DIR"; if [ -n "${SSH_AGENT_PID:-}" ]; then ssh-agent -k >/dev/null 2>&1; fi' EXIT
+                            TEMP_DIR=$(mktemp -d)
+                            FIXED_KEY="$TEMP_DIR/private_key"
+                            ASKPASS="$TEMP_DIR/askpass"
 
-                        echo "Preparing SSH private key..."
+                            unset SSH_AGENT_PID SSH_AUTH_SOCK
 
-                        test -s "$SSH_KEY"
+                            cleanup() {
+                                if [ -n "${SSH_AGENT_PID:-}" ]; then
+                                    ssh-agent -k >/dev/null 2>&1 || true
+                                fi
 
-                        tr -d '\\r' < "$SSH_KEY" > "$FIXED_KEY"
-                        printf '\\n' >> "$FIXED_KEY"
+                                rm -rf "$TEMP_DIR"
+                            }
 
-                        chmod 600 "$FIXED_KEY"
+                            trap cleanup EXIT
+                            trap 'exit 130' INT
+                            trap 'exit 143' TERM
 
-                        grep -q '^-----BEGIN OPENSSH PRIVATE KEY-----$' "$FIXED_KEY"
-                        grep -q '^-----END OPENSSH PRIVATE KEY-----$' "$FIXED_KEY"
+                            tr -d '\\r' < "$SSH_KEY" > "$FIXED_KEY"
+                            printf '\\n' >> "$FIXED_KEY"
 
-                        cat > "$ASKPASS" <<'EOF'
+                            chmod 600 "$FIXED_KEY"
+
+                            grep -q '^-----BEGIN OPENSSH PRIVATE KEY-----$' "$FIXED_KEY"
+                            grep -q '^-----END OPENSSH PRIVATE KEY-----$' "$FIXED_KEY"
+
+                            cat > "$ASKPASS" <<'EOF'
 #!/bin/sh
 printf '%s\\n' "$SSH_PASSPHRASE"
 EOF
 
-                        chmod 700 "$ASKPASS"
+                            chmod 700 "$ASKPASS"
 
-                        export SSH_ASKPASS="$ASKPASS"
-                        export SSH_ASKPASS_REQUIRE=force
-                        export DISPLAY=:0
+                            export SSH_ASKPASS="$ASKPASS"
+                            export SSH_ASKPASS_REQUIRE=force
+                            export DISPLAY=:0
 
-                        echo "Starting SSH Agent..."
+                            eval "$(ssh-agent -s)"
 
-                        eval "$(ssh-agent -s)"
+                            ssh-add "$FIXED_KEY" < /dev/null
 
-                        ssh-add "$FIXED_KEY" < /dev/null
+                            unset SSH_PASSPHRASE
+                            unset SSH_ASKPASS
+                            unset SSH_ASKPASS_REQUIRE
 
-                        echo "Verifying Azure SSH connection..."
+                            rm -f "$ASKPASS"
 
-                        ssh -o BatchMode=yes \
-                            -o StrictHostKeyChecking=yes \
-                            -o ConnectTimeout=10 \
-                            "$SSH_USER@$AZURE_HOST" \
-                            'whoami && hostname'
+                            echo "Verifying Azure SSH authentication..."
 
-                        echo "Starting UniSphere deployment..."
-                        echo "Deploying image version: $IMAGE_TAG"
+                            ssh \
+                                -o ControlMaster=no \
+                                -o ControlPath=none \
+                                -o ControlPersist=no \
+                                -i "$FIXED_KEY" \
+                                -o BatchMode=yes \
+                                -o IdentitiesOnly=yes \
+                                -o StrictHostKeyChecking=yes \
+                                -o ConnectTimeout=10 \
+                                "$SSH_USER@$AZURE_HOST" \
+                                'whoami && hostname'
 
-                        ssh -o BatchMode=yes \
-                            -o StrictHostKeyChecking=yes \
-                            -o ConnectTimeout=10 \
-                            "$SSH_USER@$AZURE_HOST" \
-                            "cd '$DEPLOY_PATH' && ./deploy.sh '$IMAGE_TAG'"
+                            export ANSIBLE_CONFIG="$PWD/ansible.cfg"
+                            export ANSIBLE_HOST_KEY_CHECKING=True
+                            export ANSIBLE_FORCE_COLOR=False
 
-                        echo "Deployment script completed."
+                            export ANSIBLE_SSH_ARGS="-o ControlMaster=no -o ControlPath=none -o ControlPersist=no"
 
-                        echo "Checking running containers..."
+                            echo "Starting Ansible deployment..."
 
-                        ssh -o BatchMode=yes \
-                            -o StrictHostKeyChecking=yes \
-                            "$SSH_USER@$AZURE_HOST" \
-                            "cd '$DEPLOY_PATH' && sudo -n docker compose ps"
+                            ansible-playbook \
+                                -i inventory.ini \
+                                playbook.yml \
+                                --private-key "$FIXED_KEY" \
+                                --ssh-common-args="-o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+                                -e "image_tag=$IMAGE_TAG"
 
-                        echo "Verifying application health..."
-
-                        ssh -o BatchMode=yes \
-                            -o StrictHostKeyChecking=yes \
-                            "$SSH_USER@$AZURE_HOST" \
-                            'curl -fsS --max-time 15 http://localhost:3000/api/health && echo'
-
-                        echo "Verifying deployed version..."
-
-                        DEPLOYED_VERSION=$(ssh \
-                            -o BatchMode=yes \
-                            -o StrictHostKeyChecking=yes \
-                            "$SSH_USER@$AZURE_HOST" \
-                            "cat '$DEPLOY_PATH/.deployed-version'")
-
-                        echo "Expected version: $IMAGE_TAG"
-                        echo "Actual version: $DEPLOYED_VERSION"
-
-                        if [ "$DEPLOYED_VERSION" != "$IMAGE_TAG" ]; then
-                            echo "Deployment version mismatch!"
-                            exit 1
-                        fi
-
-                        echo "Deployment verification successful!"
-                    '''
+                            echo "Ansible deployment completed successfully."
+                        '''
+                    }
                 }
             }
         }
 
         stage('Deployment Summary') {
             steps {
-                echo '======================================'
-                echo 'UniSphere Continuous Deployment'
-                echo "Deployed Version: ${params.IMAGE_TAG}"
+                echo '========================================'
+                echo 'UniSphere Ansible Continuous Deployment'
+                echo "Image Version: ${params.IMAGE_TAG}"
+                echo "Source Revision: ${params.SOURCE_REVISION}"
+                echo "Backend Revision: ${params.BACKEND_REVISION}"
                 echo "Azure Host: ${env.AZURE_HOST}"
-                echo 'Application Health: PASSED'
+                echo 'Ansible Configuration: PASSED'
+                echo 'Deployment Synchronization: PASSED'
                 echo 'Version Verification: PASSED'
-                echo '======================================'
+                echo 'Application Health: PASSED'
+                echo '========================================'
             }
         }
     }
@@ -164,7 +268,7 @@ EOF
 
         failure {
             echo 'UniSphere CD Pipeline FAILED!'
-            echo 'Check deployment logs and Azure application status.'
+            echo 'Review Ansible output and Azure application status.'
         }
 
         always {

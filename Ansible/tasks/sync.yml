@@ -65,6 +65,12 @@
           - "{{ sync_staging.path }}"
       register: sync_result
       changed_when: "'SYNC_CHANGED' in sync_result.stdout_lines"
+      failed_when: >
+        sync_result.rc != 0 or
+        (
+          ('SYNC_CHANGED' in sync_result.stdout_lines) ==
+          ('SYNC_UNCHANGED' in sync_result.stdout_lines)
+        )
 
     - name: Display synchronization result
       ansible.builtin.debug:
