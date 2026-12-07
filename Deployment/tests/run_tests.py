@@ -109,6 +109,12 @@ def run_test(
     if setup:
         setup()
 
+    initial_env = (
+        (root / ".env").read_text()
+        if (root / ".env").exists()
+        else None
+    )
+
     test_env = env.copy()
     test_env["MOCK_SCENARIO"] = scenario
 
@@ -167,15 +173,16 @@ def run_test(
     if expected_up_count is not None:
         checks.append(up_count == expected_up_count)
 
-    if env_file.exists():
-        env_lines = environment.splitlines()
-
-        expected_env_tag = (
-            "build-51"
-            if expected_rc == 0
-            and expected_version == "build-51"
-            else "build-50"
+    if expected_rc != 0:
+        current_env = (
+            env_file.read_text()
+            if env_file.exists()
+            else None
         )
+        checks.append(current_env == initial_env)
+
+    elif env_file.exists():
+        env_lines = environment.splitlines()
 
         image_lines = [
             line for line in env_lines
@@ -183,7 +190,7 @@ def run_test(
         ]
 
         checks.append(
-            image_lines == [f"IMAGE_TAG={expected_env_tag}"]
+            image_lines == [f"IMAGE_TAG={expected_version}"]
         )
 
         required_lines = [
@@ -196,6 +203,8 @@ def run_test(
         checks.extend(
             line in env_lines for line in required_lines
         )
+    else:
+        checks.append(False)
 
     if all(checks):
         passed += 1
@@ -311,6 +320,7 @@ run_test(
     "build-51",
     scenario="rollback_failure",
     expected_rc=1,
+    expected_runtime="build-51",
     expected_message="CRITICAL: Rollback failed",
     expected_up_count=2
 )
@@ -321,8 +331,11 @@ run_test(
     setup=lambda: (root / "runtime-version").write_text(
         "build-49\n"
     ),
-    expected_message="Existing deployment requires reconciliation",
-    expected_up_count=1
+    expected_rc=1,
+    expected_runtime="build-49",
+    expected_message="Runtime version mismatch",
+    no_up=True,
+    no_pull=True
 )
 
 locks = []
@@ -338,6 +351,68 @@ run_test(
     expected_rc=1,
     setup=acquire_lock,
     expected_message="Another deployment is running",
+    no_up=True,
+    no_pull=True
+)
+
+run_test(
+    "TC14 Runtime mismatch before new release",
+    "build-51",
+    expected_rc=1,
+    expected_runtime="build-49",
+    setup=lambda: (root / "runtime-version").write_text(
+        "build-49\n"
+    ),
+    expected_message="Runtime version mismatch",
+    no_up=True,
+    no_pull=True
+)
+
+def change_env_tag():
+    p = root / ".env"
+    p.write_text(
+        p.read_text().replace(
+            "IMAGE_TAG=build-50",
+            "IMAGE_TAG=build-49"
+        )
+    )
+
+run_test(
+    "TC15 Environment version mismatch",
+    "build-51",
+    expected_rc=1,
+    setup=change_env_tag,
+    expected_message="Environment version mismatch",
+    no_up=True,
+    no_pull=True
+)
+
+run_test(
+    "TC16 Previous rollback image missing",
+    "build-51",
+    scenario="previous_image_missing",
+    expected_rc=1,
+    expected_message="Previous image unavailable",
+    no_up=True,
+    no_pull=True
+)
+
+run_test(
+    "TC17 MongoDB unhealthy",
+    "build-51",
+    scenario="mongo_unhealthy",
+    expected_rc=1,
+    expected_message="MongoDB is not healthy",
+    no_up=True,
+    no_pull=True
+)
+
+run_test(
+    "TC18 Existing application unhealthy",
+    "build-51",
+    scenario="existing_unhealthy",
+    expected_rc=1,
+    expected_message="Existing application is unhealthy",
     no_up=True,
     no_pull=True
 )

@@ -170,7 +170,13 @@ Jenkins CD -> Ansible -> Azure VM
 - Missing or invalid deployment state is rejected.
 - Required environment variables are enforced.
 - Healthy same-version deployments are skipped.
-- Runtime image mismatches trigger reconciliation.
+- Runtime image mismatches stop deployment.
+- Environment and saved deployment versions must agree.
+- Previous release images must exist locally before deployment.
+- Existing application and MongoDB health are verified.
+- Application deployments do not recreate MongoDB dependencies.
+- Runtime image tags are verified after deployment and rollback.
+- Environment variables are preserved during version updates.
 - Concurrent deployment attempts are rejected.
 - Jenkins CD has no default release tag.
 
@@ -185,3 +191,10 @@ inputs, image pull failures, rollback behavior and
 concurrent deployment attempts.
 
 See tests/README.md for test coverage and limitations.
+
+
+The automated mock test suite contains 18 test cases.
+All 18 tests passed during local WSL validation.
+
+An inconsistent or unhealthy existing deployment requires
+manual verification before another release is attempted.

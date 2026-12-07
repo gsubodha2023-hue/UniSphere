@@ -40,8 +40,13 @@ python3 tests/run_tests.py
 | TC09 | Deployment failure and rollback |
 | TC10 | Health failure and rollback |
 | TC11 | Rollback failure handling |
-| TC12 | Runtime version mismatch |
+| TC12 | Runtime mismatch for same version |
 | TC13 | Concurrent deployment protection |
+| TC14 | Runtime mismatch before new release |
+| TC15 | Environment version mismatch |
+| TC16 | Previous rollback image missing |
+| TC17 | MongoDB unhealthy |
+| TC18 | Existing application unhealthy |
 
 ## Isolation
 
@@ -59,3 +64,15 @@ Docker or Azure integration.
 Real container rollback, Docker Compose interpolation,
 image digest consistency and Jenkins execution require
 separate integration testing.
+
+
+## Latest Local Test Results
+
+- Total test cases: 18
+- Passed: 18
+- Failed: 0
+- Environment: Ubuntu WSL
+- Testing method: Isolated mock commands
+
+Failed deployment scenarios verify preservation of
+the original environment configuration.

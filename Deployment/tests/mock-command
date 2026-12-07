@@ -22,6 +22,9 @@ if command == "sleep":
     sys.exit(0)
 
 if command == "curl":
+    if scenario == "existing_unhealthy":
+        sys.exit(1)
+
     if scenario == "health_failure" and current == "build-51":
         sys.exit(1)
 
@@ -42,11 +45,20 @@ if command == "sudo":
         tag = args[1].split("=", 1)[1]
         args = args[2:]
 
+    if args[:3] == ["docker", "image", "inspect"]:
+        if scenario == "previous_image_missing":
+            sys.exit(1)
+
+        sys.exit(0)
+
     if args[:2] == ["docker", "inspect"]:
         container = args[-1]
 
         if container == "unisphere-mongodb":
-            print("healthy")
+            if scenario == "mongo_unhealthy":
+                print("unhealthy")
+            else:
+                print("healthy")
 
         elif container == "unisphere-frontend":
             print(
@@ -77,6 +89,8 @@ if command == "sudo":
 
         if action == "up":
             if scenario == "rollback_failure":
+                if tag == "build-51":
+                    runtime.write_text(tag + "\n")
                 sys.exit(1)
 
             if scenario == "deploy_failure" and tag == "build-51":
