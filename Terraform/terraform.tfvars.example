@@ -1,5 +1,37 @@
+subscription_id = "YOUR_AZURE_SUBSCRIPTION_ID"
 
-subscription_id     = 48ffac44-d2e5-42fe-8544-eb4ba3f8b72d
-resource_group_name = "rg-unisphere-devops"
-vm_name             = "vm-unisphere-devops"
-admin_username      = "azureuser"
+
+resource_group_name     = "rg-unisphere-devops"
+resource_group_location = "eastasia"
+location                = "indiasouthcentral"
+
+vm_name        = "vm-unisphere-devops"
+vm_size        = "Standard_B2als_v2"
+admin_username = "azureuser"
+
+vnet_name          = "vnet-indiasouthcentral-1"
+vnet_address_space = ["172.16.0.0/16"]
+
+subnet_name             = "snet-indiasouthcentral-1"
+subnet_address_prefixes = ["172.16.0.0/24"]
+
+public_ip_name = "vm-unisphere-devops-ip"
+nic_name       = "vm-unisphere-devops749"
+nsg_name       = "vm-unisphere-devops-nsg"
+ssh_key_name   = "vm-unisphere-devops_key"
+
+ssh_public_key    = "YOUR_SSH_PUBLIC_KEY"
+availability_zone = "1"
+os_disk_size_gb   = 30
+
+os_disk_name              = "YOUR_EXISTING_OS_DISK_NAME"
+private_ip_address        = "172.16.0.4"
+ssh_source_address_prefix = "YOUR_APPROVED_SSH_SOURCE_CIDR"
+
+allowed_source_ips = {
+  "Allow-UniSphere-3000"         = "YOUR_IP/32"
+  "Allow-UniSphere-University"   = "YOUR_IP/32"
+  "Allow-UniSphere-Personal-New" = "YOUR_IP/32"
+  "Allow-UniSphere-Dialog"       = "YOUR_IP/32"
+  "Allow-UniSphere-Demo"         = "YOUR_IP/32"
+}
