@@ -1,0 +1,174 @@
+pipeline {
+    agent {
+        label 'rootless-docker'
+    }
+
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 15, unit: 'MINUTES')
+        timestamps()
+    }
+
+    parameters {
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: 'v1',
+            description: 'Docker Hub image version to deploy',
+            trim: true
+        )
+    }
+
+    environment {
+    AZURE_HOST = '172.198.162.113'
+    DEPLOY_PATH = '/opt/unisphere'
+    IMAGE_TAG = "${params.IMAGE_TAG}"
+}
+
+    stages {
+
+        stage('Validate Deployment Parameters') {
+            steps {
+                script {
+                    if (!(params.IMAGE_TAG ==~ /[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}/)) {
+                        error('Invalid Docker image tag!')
+                    }
+
+                    echo "Deployment version: ${params.IMAGE_TAG}"
+                    echo "Target: Azure VM"
+                }
+            }
+        }
+
+        stage('Deploy to Azure VM') {
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(
+                        credentialsId: 'azure-ssh-key',
+                        keyFileVariable: 'SSH_KEY',
+                        usernameVariable: 'SSH_USER',
+                        passphraseVariable: 'SSH_PASSPHRASE'
+                    )
+                ]) {
+                    sh '''
+                        set +x
+                        set -eu
+                        umask 077
+
+                        TEMP_DIR=$(mktemp -d)
+                        FIXED_KEY="$TEMP_DIR/private_key"
+                        ASKPASS="$TEMP_DIR/askpass"
+
+                        trap 'rm -rf "$TEMP_DIR"; if [ -n "${SSH_AGENT_PID:-}" ]; then ssh-agent -k >/dev/null 2>&1; fi' EXIT
+
+                        echo "Preparing SSH private key..."
+
+                        test -s "$SSH_KEY"
+
+                        tr -d '\\r' < "$SSH_KEY" > "$FIXED_KEY"
+                        printf '\\n' >> "$FIXED_KEY"
+
+                        chmod 600 "$FIXED_KEY"
+
+                        grep -q '^-----BEGIN OPENSSH PRIVATE KEY-----$' "$FIXED_KEY"
+                        grep -q '^-----END OPENSSH PRIVATE KEY-----$' "$FIXED_KEY"
+
+                        cat > "$ASKPASS" <<'EOF'
+#!/bin/sh
+printf '%s\\n' "$SSH_PASSPHRASE"
+EOF
+
+                        chmod 700 "$ASKPASS"
+
+                        export SSH_ASKPASS="$ASKPASS"
+                        export SSH_ASKPASS_REQUIRE=force
+                        export DISPLAY=:0
+
+                        echo "Starting SSH Agent..."
+
+                        eval "$(ssh-agent -s)"
+
+                        ssh-add "$FIXED_KEY" < /dev/null
+
+                        echo "Verifying Azure SSH connection..."
+
+                        ssh -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            -o ConnectTimeout=10 \
+                            "$SSH_USER@$AZURE_HOST" \
+                            'whoami && hostname'
+
+                        echo "Starting UniSphere deployment..."
+                        echo "Deploying image version: $IMAGE_TAG"
+
+                        ssh -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            -o ConnectTimeout=10 \
+                            "$SSH_USER@$AZURE_HOST" \
+                            "cd '$DEPLOY_PATH' && ./deploy.sh '$IMAGE_TAG'"
+
+                        echo "Deployment script completed."
+
+                        echo "Checking running containers..."
+
+                        ssh -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            "$SSH_USER@$AZURE_HOST" \
+                            "cd '$DEPLOY_PATH' && sudo -n docker compose ps"
+
+                        echo "Verifying application health..."
+
+                        ssh -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            "$SSH_USER@$AZURE_HOST" \
+                            'curl -fsS --max-time 15 http://localhost:3000/api/health && echo'
+
+                        echo "Verifying deployed version..."
+
+                        DEPLOYED_VERSION=$(ssh \
+                            -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            "$SSH_USER@$AZURE_HOST" \
+                            "cat '$DEPLOY_PATH/.deployed-version'")
+
+                        echo "Expected version: $IMAGE_TAG"
+                        echo "Actual version: $DEPLOYED_VERSION"
+
+                        if [ "$DEPLOYED_VERSION" != "$IMAGE_TAG" ]; then
+                            echo "Deployment version mismatch!"
+                            exit 1
+                        fi
+
+                        echo "Deployment verification successful!"
+                    '''
+                }
+            }
+        }
+
+        stage('Deployment Summary') {
+            steps {
+                echo '======================================'
+                echo 'UniSphere Continuous Deployment'
+                echo "Deployed Version: ${params.IMAGE_TAG}"
+                echo "Azure Host: ${env.AZURE_HOST}"
+                echo 'Application Health: PASSED'
+                echo 'Version Verification: PASSED'
+                echo '======================================'
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'UniSphere CD Pipeline SUCCESS!'
+        }
+
+        failure {
+            echo 'UniSphere CD Pipeline FAILED!'
+            echo 'Check deployment logs and Azure application status.'
+        }
+
+        always {
+            echo 'Continuous Deployment Pipeline Finished.'
+        }
+    }
+}
