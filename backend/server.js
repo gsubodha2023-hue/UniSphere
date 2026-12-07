@@ -4,7 +4,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const morgan = require("morgan");
 const http = require("http");
-const { Server } = require("socket.io");
+const configureSocket = require("./config/socket");
 
 const connectDB = require("./config/database");
 const { notFound, errorHandler } = require("./middleware/errorMiddleware");
@@ -16,12 +16,7 @@ connectDB();
 const app = express();
 const server = http.createServer(app);
 
-const io = new Server(server, {
-  cors: {
-    origin: process.env.CLIENT_URL || "http://localhost:3000",
-    methods: ["GET", "POST"],
-  },
-});
+const io = configureSocket(server);
 
 // Make io accessible in controllers if needed via req.app.get('io')
 app.set("io", io);
@@ -49,19 +44,6 @@ app.get("/api/health", (req, res) => {
 
 app.use(notFound);
 app.use(errorHandler);
-
-// Socket.IO: rooms per user for targeted notifications
-io.on("connection", (socket) => {
-  socket.on("join", (userId) => {
-    if (userId) {
-      socket.join(userId.toString());
-    }
-  });
-
-  socket.on("disconnect", () => {
-    // no-op, room membership is cleaned up automatically
-  });
-});
 
 // Simple in-process reminder checker: every 5 minutes, find tasks due within
 // the next 24 hours that haven't had a reminder sent, and emit a notification
