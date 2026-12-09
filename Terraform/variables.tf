@@ -137,3 +137,17 @@ variable "ssh_source_address_prefix" {
   type        = string
   default     = "*"
 }
+
+variable "public_dns_label" {
+  description = "DNS label for the UniSphere Azure public IP"
+  type        = string
+  default     = "unisphere-devops"
+
+  validation {
+    condition = can(regex(
+      "^[a-z][a-z0-9-]{1,61}[a-z0-9]$",
+      var.public_dns_label
+    ))
+    error_message = "DNS label must contain 3-63 lowercase letters, numbers or hyphens, start with a letter and end with a letter or number."
+  }
+}

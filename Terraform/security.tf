@@ -112,6 +112,40 @@ resource "azurerm_network_security_group" "unisphere" {
     source_application_security_group_ids      = []
     source_port_range                          = "*"
     source_port_ranges                         = []
+    }, {
+    access                                     = "Allow"
+    description                                = "Allow public UniSphere web traffic"
+    destination_address_prefix                 = "*"
+    destination_address_prefixes               = []
+    destination_application_security_group_ids = []
+    destination_port_range                     = "80"
+    destination_port_ranges                    = []
+    direction                                  = "Inbound"
+    name                                       = "Allow-UniSphere-HTTP"
+    priority                                   = 400
+    protocol                                   = "Tcp"
+    source_address_prefix                      = "Internet"
+    source_address_prefixes                    = []
+    source_application_security_group_ids      = []
+    source_port_range                          = "*"
+    source_port_ranges                         = []
+    }, {
+    access                                     = "Allow"
+    description                                = "Allow public UniSphere web traffic"
+    destination_address_prefix                 = "*"
+    destination_address_prefixes               = []
+    destination_application_security_group_ids = []
+    destination_port_range                     = "443"
+    destination_port_ranges                    = []
+    direction                                  = "Inbound"
+    name                                       = "Allow-UniSphere-HTTPS"
+    priority                                   = 410
+    protocol                                   = "Tcp"
+    source_address_prefix                      = "Internet"
+    source_address_prefixes                    = []
+    source_application_security_group_ids      = []
+    source_port_range                          = "*"
+    source_port_ranges                         = []
   }]
   tags = var.tags
 }
