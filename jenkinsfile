@@ -206,27 +206,32 @@ pipeline {
         stage('Backend Automated Security Tests') {
             steps {
                 timeout(time: 10, unit: 'MINUTES') {
-                    dir('backend-source/backend') {
+                    dir('backend-source') {
                         sh '''
                             set -eu
+                            umask 077
 
-                            echo "Running backend automated security tests..."
+                            test "$(git rev-parse HEAD)" = "$BACKEND_REVISION"
 
-                            test -f package.json
-                            test -f package-lock.json
-                            test -f tests/socketAuth.test.js
-                            test -f tests/socketIntegration.test.js
+                            archive=$(mktemp)
+                            trap 'rm -f "$archive"' EXIT
 
-                            docker run --rm --init \\
-                                --mount "type=bind,source=$(pwd),target=/source,readonly" \\
-                                --workdir /app \\
-                                node:22-alpine \\
-                                sh -ec '
-                                    cp -R /source/. /app/
-                                    rm -rf node_modules
-                                    npm ci --include=dev --no-audit --no-fund
-                                    npm run test:ci
-                                '
+                            git archive --format=tar HEAD > "$archive"
+
+                            docker run --rm --init -i node:22-alpine sh -ec '
+                                mkdir -p /tmp/test
+                                tar -xf - -C /tmp/test
+                                cd /tmp/test/backend
+
+                                test -f package.json
+                                test -f package-lock.json
+                                test -f tests/socketAuth.test.js
+                                test -f tests/socketIntegration.test.js
+
+                                npm ci --include=dev --no-audit --no-fund
+                                npm audit --omit=dev
+                                npm run test:ci
+                            ' < "$archive"
 
                             echo "Backend automated security tests PASSED!"
                         '''
@@ -243,7 +248,7 @@ pipeline {
 
                         echo "Building Frontend Docker image..."
 
-                        docker build \
+                        docker build --pull --no-cache \
                             -t "$FRONTEND_IMAGE" \
                             .
 

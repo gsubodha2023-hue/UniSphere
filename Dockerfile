@@ -5,7 +5,12 @@ WORKDIR /app
 
 COPY package*.json ./
 
-RUN npm ci
+# Verify build environment
+RUN node --version && npm --version
+
+# Install locked dependencies and enforce security gate
+RUN npm ci --no-audit --no-fund
+RUN npm audit --audit-level=moderate
 
 COPY . .
 
