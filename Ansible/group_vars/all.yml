@@ -18,3 +18,13 @@ docker_packages:
   - containerd.io
   - docker-buildx-plugin
   - docker-compose-plugin
+
+# Public reverse proxy configuration
+public_hostname: "unisphere-devops.indiasouthcentral.cloudapp.azure.com"
+
+caddy_upstream: "127.0.0.1:{{ frontend_port }}"
+
+caddy_config_path: /etc/caddy/Caddyfile
+
+# Enable public HTTPS only after security verification.
+caddy_public_https_enabled: false

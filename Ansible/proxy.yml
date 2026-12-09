@@ -1,0 +1,19 @@
+---
+- name: Configure UniSphere Reverse Proxy
+  hosts: unisphere
+  gather_facts: true
+  become: true
+
+  pre_tasks:
+    - name: Verify supported environment
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - ansible_facts['distribution_version'] == '24.04'
+          - not ansible_check_mode
+          - public_hostname | length > 0
+        fail_msg: "Unsupported reverse proxy environment."
+
+  tasks:
+    - name: Configure Caddy reverse proxy
+      ansible.builtin.import_tasks: tasks/caddy.yml

@@ -7,7 +7,7 @@ resource "azurerm_public_ip" "unisphere" {
   allocation_method       = "Static"
   ddos_protection_mode    = "VirtualNetworkInherited"
   ddos_protection_plan_id = null
-  domain_name_label       = null
+  domain_name_label       = var.public_dns_label
   domain_name_label_scope = null
   edge_zone               = null
   idle_timeout_in_minutes = 4

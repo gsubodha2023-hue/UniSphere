@@ -1,0 +1,109 @@
+---
+- name: Verify existing application health
+  ansible.builtin.uri:
+    url: "{{ health_check_url }}"
+    method: GET
+    status_code: 200
+    return_content: true
+  register: upstream_health
+  failed_when: >
+    upstream_health.status | default(0) != 200 or
+    (upstream_health.json | default({})).get('status', '') != 'ok'
+
+- name: Install Caddy package
+  ansible.builtin.apt:
+    name: caddy
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    policy_rc_d: 101
+
+- name: Select reverse proxy verification URL
+  ansible.builtin.set_fact:
+    proxy_base_url: >-
+      {{ ('https://' ~ public_hostname)
+         if (caddy_public_https_enabled | bool)
+         else 'http://127.0.0.1:8081' }}
+
+- name: Read previous Caddy configuration
+  ansible.builtin.slurp:
+    src: "{{ caddy_config_path }}"
+  register: previous_caddy_config
+
+- name: Configure and verify reverse proxy
+  block:
+    - name: Configure and validate Caddyfile
+      ansible.builtin.template:
+        src: Caddyfile.j2
+        dest: "{{ caddy_config_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+        validate: "/usr/bin/caddy validate --adapter caddyfile --config %s"
+      register: caddy_configuration
+
+    - name: Enable and start Caddy service
+      ansible.builtin.systemd:
+        name: caddy
+        enabled: true
+        state: started
+
+    - name: Reload Caddy when configuration changes
+      ansible.builtin.systemd:
+        name: caddy
+        state: reloaded
+      when: caddy_configuration.changed
+
+    - name: Verify frontend through reverse proxy
+      ansible.builtin.uri:
+        url: "{{ proxy_base_url }}/"
+        method: GET
+        status_code: 200
+        validate_certs: true
+      register: proxy_frontend
+      until: proxy_frontend.status | default(0) == 200
+      retries: 20
+      delay: 5
+
+    - name: Verify API through reverse proxy
+      ansible.builtin.uri:
+        url: "{{ proxy_base_url }}/api/health"
+        method: GET
+        status_code: 200
+        return_content: true
+        validate_certs: true
+      register: proxy_health
+      until: >
+        proxy_health.status | default(0) == 200 and
+        (proxy_health.json | default({})).get('status', '') == 'ok'
+      retries: 10
+      delay: 3
+
+  rescue:
+    - name: Restore previous Caddy configuration
+      ansible.builtin.copy:
+        content: "{{ previous_caddy_config.content | b64decode }}"
+        dest: "{{ caddy_config_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+        validate: "/usr/bin/caddy validate --adapter caddyfile --config %s"
+
+    - name: Reload restored Caddy configuration
+      ansible.builtin.systemd:
+        name: caddy
+        state: reloaded
+
+    - name: Report reverse proxy configuration failure
+      ansible.builtin.fail:
+        msg: "Reverse proxy verification failed. Previous configuration restored."
+
+- name: Display reverse proxy verification
+  ansible.builtin.debug:
+    msg:
+      - "Caddy reverse proxy: Running"
+      - "Frontend through proxy: Healthy"
+      - "Backend API through proxy: Healthy"
+      - "Proxy URL: {{ proxy_base_url }}"
+      - "Public HTTPS: {{ caddy_public_https_enabled | bool }}"

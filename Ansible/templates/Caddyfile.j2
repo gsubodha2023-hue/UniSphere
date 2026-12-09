@@ -1,0 +1,20 @@
+# Managed by Ansible - UniSphere
+
+{% if caddy_public_https_enabled | bool %}
+{{ public_hostname }} {
+    encode gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    reverse_proxy {{ caddy_upstream }}
+}
+{% else %}
+http://127.0.0.1:8081 {
+    bind 127.0.0.1
+    reverse_proxy {{ caddy_upstream }}
+}
+{% endif %}

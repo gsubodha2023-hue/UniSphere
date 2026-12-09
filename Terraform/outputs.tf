@@ -38,3 +38,8 @@ output "application_url" {
   description = "UniSphere application URL"
   value       = "http://${azurerm_public_ip.unisphere.ip_address}:3000"
 }
+
+output "public_dns_hostname" {
+  description = "Azure public DNS hostname for UniSphere"
+  value       = azurerm_public_ip.unisphere.fqdn
+}
