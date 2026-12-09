@@ -1,38 +1,81 @@
 const notFound = (req, res, next) => {
-  const error = new Error(`Not Found - ${req.originalUrl}`);
   res.status(404);
-  next(error);
+  next(new Error("Resource not found"));
 };
 
-// eslint-disable-next-line no-unused-vars
-const errorHandler = (err, req, res, next) => {
-  let statusCode = res.statusCode === 200 ? 500 : res.statusCode;
-  let message = err.message;
+const isErrorStatus = (status) =>
+  Number.isInteger(status) &&
+  status >= 400 &&
+  status <= 599;
 
-  // Mongoose bad ObjectId
-  if (err.name === "CastError" && err.kind === "ObjectId") {
+const errorHandler = (err, req, res, next) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  const isProduction =
+    process.env.NODE_ENV === "production";
+
+  let statusCode = isErrorStatus(err.status)
+    ? err.status
+    : isErrorStatus(err.statusCode)
+      ? err.statusCode
+      : isErrorStatus(res.statusCode)
+        ? res.statusCode
+        : 500;
+
+  let message = err.message || "Request failed";
+
+  if (err.type === "entity.parse.failed") {
+    statusCode = 400;
+    message = "Invalid JSON request body";
+  } else if (err.type === "entity.too.large") {
+    statusCode = 413;
+    message = "Request body too large";
+  } else if (
+    err.name === "CastError" &&
+    err.kind === "ObjectId"
+  ) {
     statusCode = 404;
     message = "Resource not found";
-  }
-
-  // Mongoose duplicate key
-  if (err.code === 11000) {
+  } else if (err.code === 11000) {
     statusCode = 400;
     message = "Duplicate field value entered";
-  }
-
-  // Mongoose validation error
-  if (err.name === "ValidationError") {
+  } else if (err.name === "ValidationError") {
     statusCode = 400;
-    message = Object.values(err.errors)
-      .map((val) => val.message)
-      .join(", ");
+    message = "Invalid field values";
+  } else if (isProduction) {
+    const safeMessages = {
+      400: "Invalid request",
+      401: "Authentication failed",
+      403: "Access denied",
+      404: "Resource not found",
+      413: "Request body too large",
+      429: "Too many requests",
+    };
+
+    message =
+      safeMessages[statusCode] || "Request failed";
   }
 
-  res.status(statusCode).json({
-    message,
-    stack: process.env.NODE_ENV === "production" ? null : err.stack,
-  });
+  if (statusCode >= 500) {
+    console.error("API request failed", {
+      status: statusCode,
+      method: req.method,
+    });
+
+    if (isProduction) {
+      message = "Internal server error";
+    }
+  }
+
+  const response = { message };
+
+  if (!isProduction) {
+    response.stack = err.stack;
+  }
+
+  return res.status(statusCode).json(response);
 };
 
 module.exports = { notFound, errorHandler };
