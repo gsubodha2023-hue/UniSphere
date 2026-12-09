@@ -97,6 +97,19 @@ pipeline {
                     '''
                 }
 
+                script {
+                    env.SOURCE_REVISION = sh(
+                        script: 'git -C frontend rev-parse HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    if (!(env.SOURCE_REVISION ==~ /[0-9a-f]{40}/)) {
+                        error('Invalid frontend Git revision!')
+                    }
+
+                    echo "Frontend source revision: ${env.SOURCE_REVISION}"
+                }
+
                 echo 'Frontend GitHub checkout PASSED!'
             }
         }
@@ -155,6 +168,19 @@ pipeline {
                     '''
                 }
 
+                script {
+                    env.BACKEND_REVISION = sh(
+                        script: 'git -C backend-source rev-parse HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    if (!(env.BACKEND_REVISION ==~ /[0-9a-f]{40}/)) {
+                        error('Invalid backend Git revision!')
+                    }
+
+                    echo "Backend source revision: ${env.BACKEND_REVISION}"
+                }
+
                 echo 'Backend GitHub checkout PASSED!'
             }
         }
@@ -174,6 +200,38 @@ pipeline {
 
                     echo "All source files verified!"
                 '''
+            }
+        }
+
+        stage('Backend Automated Security Tests') {
+            steps {
+                timeout(time: 10, unit: 'MINUTES') {
+                    dir('backend-source/backend') {
+                        sh '''
+                            set -eu
+
+                            echo "Running backend automated security tests..."
+
+                            test -f package.json
+                            test -f package-lock.json
+                            test -f tests/socketAuth.test.js
+                            test -f tests/socketIntegration.test.js
+
+                            docker run --rm --init \\
+                                --mount "type=bind,source=$(pwd),target=/source,readonly" \\
+                                --workdir /app \\
+                                node:22-alpine \\
+                                sh -ec '
+                                    cp -R /source/. /app/
+                                    rm -rf node_modules
+                                    npm ci --include=dev --no-audit --no-fund
+                                    npm run test:ci
+                                '
+
+                            echo "Backend automated security tests PASSED!"
+                        '''
+                    }
+                }
             }
         }
 
@@ -867,6 +925,14 @@ PYTHON
                         string(
                             name: 'IMAGE_TAG',
                             value: "build-${env.BUILD_NUMBER}"
+                        ),
+                        string(
+                            name: 'SOURCE_REVISION',
+                            value: env.SOURCE_REVISION
+                        ),
+                        string(
+                            name: 'BACKEND_REVISION',
+                            value: env.BACKEND_REVISION
                         )
                     ],
                     wait: false
@@ -917,7 +983,7 @@ PYTHON
             echo 'Security Report Generation: PASSED'
             echo 'Security Report Archiving: PASSED'
             echo 'Security Quality Gate V2: PASSED'
-            echo 'Docker Hub Push: SKIPPED (controlled test)'
+            echo 'Docker Hub Push: PASSED'
             echo 'CD Trigger: SKIPPED (controlled test)'
             echo '========================================'
         }
