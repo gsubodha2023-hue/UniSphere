@@ -146,7 +146,7 @@
         state: reloaded
       when: caddy_configuration.changed
 
-    - name: Verify frontend through reverse proxy
+    - name: Verify frontend through local reverse proxy
       ansible.builtin.uri:
         url: "{{ proxy_base_url }}/"
         method: GET
@@ -156,8 +156,9 @@
       until: proxy_frontend.status | default(0) == 200
       retries: 20
       delay: 5
+      when: not (caddy_public_https_enabled | bool)
 
-    - name: Verify API through reverse proxy
+    - name: Verify API through local reverse proxy
       ansible.builtin.uri:
         url: "{{ proxy_base_url }}/api/health"
         method: GET
@@ -170,6 +171,53 @@
         (proxy_health.json | default({})).get('status', '') == 'ok'
       retries: 10
       delay: 3
+      when: not (caddy_public_https_enabled | bool)
+
+    - name: Verify HTTPS frontend with trusted certificate
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --fail
+          - --silent
+          - --show-error
+          - --noproxy
+          - "*"
+          - --max-time
+          - "10"
+          - --resolve
+          - "{{ public_hostname }}:443:127.0.0.1"
+          - --output
+          - /dev/null
+          - "{{ proxy_base_url }}/"
+      register: https_frontend
+      changed_when: false
+      until: https_frontend.rc == 0
+      retries: 30
+      delay: 5
+      when: caddy_public_https_enabled | bool
+
+    - name: Verify HTTPS backend API with trusted certificate
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --fail
+          - --silent
+          - --show-error
+          - --noproxy
+          - "*"
+          - --max-time
+          - "10"
+          - --resolve
+          - "{{ public_hostname }}:443:127.0.0.1"
+          - "{{ proxy_base_url }}/api/health"
+      register: https_api
+      changed_when: false
+      until: >
+        https_api.rc == 0 and
+        (https_api.stdout | from_json).get('status', '') == 'ok'
+      retries: 10
+      delay: 3
+      when: caddy_public_https_enabled | bool
 
   rescue:
     - name: Restore previous Caddy configuration
