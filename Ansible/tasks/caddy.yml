@@ -10,13 +10,97 @@
     upstream_health.status | default(0) != 200 or
     (upstream_health.json | default({})).get('status', '') != 'ok'
 
-- name: Install Caddy package
+- name: Install Caddy repository prerequisites
   ansible.builtin.apt:
-    name: caddy
+    name:
+      - debian-keyring
+      - debian-archive-keyring
+      - apt-transport-https
+      - curl
+      - gnupg
     state: present
     update_cache: true
     cache_valid_time: 3600
+
+- name: Download Caddy repository signing key
+  ansible.builtin.get_url:
+    url: "{{ caddy_key_url }}"
+    dest: /usr/share/keyrings/caddy-stable.asc
+    owner: root
+    group: root
+    mode: "0644"
+    validate_certs: true
+
+- name: Verify Caddy signing key fingerprint
+  ansible.builtin.command:
+    argv:
+      - gpg
+      - --batch
+      - --show-keys
+      - --with-colons
+      - /usr/share/keyrings/caddy-stable.asc
+  register: caddy_key_details
+  changed_when: false
+
+- name: Assert trusted Caddy signing key
+  ansible.builtin.assert:
+    that:
+      - >
+        (caddy_key_details.stdout_lines
+        | select('match', '^pub:')
+        | list | length) == 1
+      - >
+        (caddy_key_details.stdout_lines
+        | select('match', '^fpr:')
+        | first).split(':')[9] == caddy_key_fingerprint
+    fail_msg: "Unexpected Caddy repository signing key."
+
+- name: Convert verified Caddy signing key
+  ansible.builtin.command:
+    argv:
+      - gpg
+      - --batch
+      - --yes
+      - --dearmor
+      - --output
+      - /usr/share/keyrings/caddy-stable.gpg.tmp
+      - /usr/share/keyrings/caddy-stable.asc
+  changed_when: false
+
+- name: Install verified Caddy keyring
+  ansible.builtin.copy:
+    src: /usr/share/keyrings/caddy-stable.gpg.tmp
+    dest: "{{ caddy_keyring_path }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove temporary Caddy keyring
+  ansible.builtin.file:
+    path: /usr/share/keyrings/caddy-stable.gpg.tmp
+    state: absent
+  changed_when: false
+
+- name: Configure official Caddy repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/caddy-stable.list
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      deb [signed-by={{ caddy_keyring_path }}] {{ caddy_repository_url }} any-version main
+  register: caddy_repository
+
+- name: Install verified Caddy package version
+  ansible.builtin.apt:
+    name: "caddy={{ caddy_package_version }}"
+    state: present
+    update_cache: true
+    cache_valid_time: "{{ 0 if caddy_repository.changed else 3600 }}"
     policy_rc_d: 101
+    dpkg_options: "force-confdef,force-confold"
+  register: caddy_package
 
 - name: Select reverse proxy verification URL
   ansible.builtin.set_fact:
@@ -48,6 +132,13 @@
         name: caddy
         enabled: true
         state: started
+
+    - name: Restart Caddy after package changes
+      ansible.builtin.systemd:
+        name: caddy
+        daemon_reload: true
+        state: restarted
+      when: caddy_package.changed
 
     - name: Reload Caddy when configuration changes
       ansible.builtin.systemd:

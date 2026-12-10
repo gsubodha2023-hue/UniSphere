@@ -28,3 +28,14 @@ caddy_config_path: /etc/caddy/Caddyfile
 
 # Enable public HTTPS only after security verification.
 caddy_public_https_enabled: false
+
+# Official Caddy stable repository
+caddy_package_version: "2.11.9"
+
+caddy_key_url: "https://dl.cloudsmith.io/public/caddy/stable/gpg.key"
+
+caddy_key_fingerprint: "65760C51EDEA2017CEA2CA15155B6D79CA56EA34"
+
+caddy_keyring_path: /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+
+caddy_repository_url: "https://dl.cloudsmith.io/public/caddy/stable/deb/debian"
