@@ -915,14 +915,11 @@ PYTHON
 
         // ============================================
         // CD PIPELINE TRIGGER
-        // TEMPORARILY DISABLED
+        // AUTOMATIC DEPLOYMENT ENABLED
         // ============================================
 
         stage('Trigger CD Pipeline') {
 
-            when {
-                expression { false }
-            }
 
             steps {
                 build job: 'UniSphere-CD',
@@ -989,7 +986,7 @@ PYTHON
             echo 'Security Report Archiving: PASSED'
             echo 'Security Quality Gate V2: PASSED'
             echo 'Docker Hub Push: PASSED'
-            echo 'CD Trigger: SKIPPED (controlled test)'
+            echo 'CD Trigger: REQUESTED'
             echo '========================================'
         }
 
