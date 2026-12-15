@@ -36,7 +36,7 @@ output "private_ip_address" {
 
 output "application_url" {
   description = "UniSphere application URL"
-  value       = "http://${azurerm_public_ip.unisphere.ip_address}:3000"
+  value       = "https://${azurerm_public_ip.unisphere.fqdn}"
 }
 
 output "public_dns_hostname" {

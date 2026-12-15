@@ -27,7 +27,7 @@ caddy_upstream: "127.0.0.1:{{ frontend_port }}"
 caddy_config_path: /etc/caddy/Caddyfile
 
 # Enable public HTTPS only after security verification.
-caddy_public_https_enabled: false
+caddy_public_https_enabled: true
 
 # Official Caddy stable repository
 caddy_package_version: "2.11.9"
